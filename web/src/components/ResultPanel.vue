@@ -5,14 +5,19 @@ import ChartView from './ChartView.vue'
 import TableView from './TableView.vue'
 import SqlBlock from './SqlBlock.vue'
 
-const props = defineProps<{
-  phase: 'loading' | 'result' | 'error'
-  meta: AskMeta | null
-  summary: string
-  streaming: boolean
-  error: string
-  question: string
-}>()
+const props = withDefaults(
+  defineProps<{
+    phase: 'loading' | 'result' | 'error'
+    meta: AskMeta | null
+    summary: string
+    streaming: boolean
+    error: string
+    question: string
+    /** 是否最后一轮：历史轮次不再展示追问 chips */
+    latest?: boolean
+  }>(),
+  { latest: true },
+)
 
 const emit = defineEmits<{
   (e: 'ask', question: string): void
@@ -91,7 +96,7 @@ const showChart = computed(() => {
   return !!c && c.type !== 'table'
 })
 
-const showFollowUps = computed(() => props.phase === 'result' && !props.streaming)
+const showFollowUps = computed(() => props.phase === 'result' && !props.streaming && props.latest)
 
 function onFollowUp(label: string) {
   const base = (props.meta?.question?.trim() || props.question.trim())
@@ -203,7 +208,7 @@ function onFollowUp(label: string) {
 
 <style scoped>
 .result {
-  margin-top: 16px;
+  min-width: 0;
 }
 
 .result-body {
@@ -222,7 +227,7 @@ function onFollowUp(label: string) {
 }
 
 .res-title {
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 600;
   line-height: 1.4;
   letter-spacing: -0.01em;

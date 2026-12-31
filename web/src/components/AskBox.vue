@@ -10,7 +10,7 @@ const emit = defineEmits<{
   (e: 'submit', question: string): void
 }>()
 
-const MAX_HEIGHT = 168
+const MAX_HEIGHT = 160
 
 const text = ref('')
 const taRef = ref<HTMLTextAreaElement | null>(null)
@@ -31,7 +31,10 @@ function submit() {
   if (!q || props.busy) return
   emit('submit', q)
   text.value = ''
-  void nextTick(autosize)
+  void nextTick(() => {
+    autosize()
+    taRef.value?.focus()
+  })
 }
 
 function onKeydown(e: KeyboardEvent) {
@@ -42,7 +45,10 @@ function onKeydown(e: KeyboardEvent) {
   submit()
 }
 
-onMounted(autosize)
+onMounted(() => {
+  autosize()
+  taRef.value?.focus()
+})
 </script>
 
 <template>
@@ -52,7 +58,7 @@ onMounted(autosize)
       v-model="text"
       class="ask-input thin-scroll"
       rows="1"
-      placeholder="例如：上个月哪个城市单量最高？"
+      placeholder="问点什么，例如：上个月哪个城市单量最高？"
       aria-label="输入你的问题"
       autocomplete="off"
       spellcheck="false"
@@ -67,23 +73,24 @@ onMounted(autosize)
         class="send-btn"
         :disabled="busy || !canSend"
         :aria-busy="busy"
+        :title="busy ? '正在查询…' : '发送'"
+        aria-label="发送"
       >
         <span v-if="busy" class="spinner" aria-hidden="true"></span>
         <svg
           v-else
           viewBox="0 0 16 16"
-          width="14"
-          height="14"
+          width="16"
+          height="16"
           fill="none"
           stroke="currentColor"
-          stroke-width="2"
+          stroke-width="2.1"
           stroke-linecap="round"
           stroke-linejoin="round"
           aria-hidden="true"
         >
-          <path d="M8 12.5V3.5M3.8 7.6L8 3.4l4.2 4.2" />
+          <path d="M8 12.8V3.4M3.6 7.8L8 3.4l4.4 4.4" />
         </svg>
-        <span>提问</span>
       </button>
     </div>
   </form>
@@ -92,9 +99,11 @@ onMounted(autosize)
 <style scoped>
 .ask-box {
   background: #ffffff;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
+  border: 1px solid var(--border-strong);
+  border-radius: 22px;
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 12px 32px -18px rgba(15, 23, 42, 0.22);
   transition:
     border-color 0.16s ease,
     box-shadow 0.16s ease;
@@ -104,15 +113,15 @@ onMounted(autosize)
   border-color: var(--teal);
   box-shadow:
     0 0 0 3px var(--teal-ring),
-    var(--shadow-sm);
+    0 12px 32px -18px rgba(15, 23, 42, 0.22);
 }
 
 .ask-input {
   display: block;
   width: 100%;
-  min-height: 30px;
-  max-height: 168px;
-  padding: 17px 20px 6px;
+  min-height: 26px;
+  max-height: 160px;
+  padding: 15px 20px 4px;
   border: none;
   outline: none;
   resize: none;
@@ -132,7 +141,7 @@ onMounted(autosize)
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 4px 14px 12px 20px;
+  padding: 2px 12px 10px 20px;
 }
 
 .ask-hint {
@@ -145,20 +154,15 @@ onMounted(autosize)
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  height: 38px;
-  min-width: 88px;
-  padding: 0 18px;
-  border-radius: 11px;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
   background: var(--teal);
   color: #ffffff;
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  box-shadow: 0 6px 14px -8px rgba(13, 148, 136, 0.7);
+  box-shadow: 0 6px 14px -8px rgba(13, 148, 136, 0.8);
   transition:
     background-color 0.15s ease,
-    box-shadow 0.15s ease,
     opacity 0.15s ease,
     transform 0.1s ease;
 }
@@ -172,7 +176,7 @@ onMounted(autosize)
 }
 
 .send-btn:disabled {
-  background: #9fd3cd;
+  background: #a7d6d1;
   box-shadow: none;
   opacity: 0.9;
 }
@@ -183,8 +187,8 @@ onMounted(autosize)
 }
 
 .spinner {
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   border-radius: 50%;
   border: 2px solid rgba(255, 255, 255, 0.38);
   border-top-color: #ffffff;
@@ -197,6 +201,7 @@ onMounted(autosize)
   }
   .ask-foot {
     justify-content: flex-end;
+    padding-left: 12px;
   }
 }
 </style>

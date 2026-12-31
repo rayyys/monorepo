@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import TopBar from './components/TopBar.vue'
 import Sidebar from './components/Sidebar.vue'
 import EmptyState from './components/EmptyState.vue'
 import AskBox from './components/AskBox.vue'
-import ResultPanel from './components/ResultPanel.vue'
+import ChatTurn from './components/ChatTurn.vue'
+import type { ChatTurnData } from './components/ChatTurn.vue'
 import { askStream, getDatasets, getHealth, getSamples } from './api'
-import type { AskMeta, Dataset, HealthResponse, HistoryTurn } from './types'
+import type { Dataset, HealthResponse, HistoryTurn } from './types'
 
 const HISTORY_KEY = 'askdata.history'
 const MAX_HISTORY = 8
@@ -119,44 +120,74 @@ function clearHistory() {
   history.value = []
 }
 
-/* ------------------------------ 提问与结果状态 ------------------------------ */
+/* ------------------------------ 对话消息流 ------------------------------ */
 
-type Phase = 'empty' | 'loading' | 'result' | 'error'
-
-const phase = ref<Phase>('empty')
-const activeQuestion = ref('')
-const meta = ref<AskMeta | null>(null)
-const summary = ref('')
-const streaming = ref(false)
-const errorMsg = ref('')
-
+let seq = 0
+const turns = ref<ChatTurnData[]>([])
 let controller: AbortController | null = null
 
-const view = computed<'empty' | 'conversation'>(() => (phase.value === 'empty' ? 'empty' : 'conversation'))
-const panelPhase = computed<'loading' | 'result' | 'error'>(() =>
-  phase.value === 'empty' ? 'loading' : phase.value,
+const view = computed<'empty' | 'chat'>(() => (turns.value.length ? 'chat' : 'empty'))
+const busy = computed(() => turns.value.some((t) => t.phase === 'loading' || t.streaming))
+
+const threadRef = ref<HTMLElement | null>(null)
+let stickToBottom = true
+
+function onThreadScroll() {
+  const el = threadRef.value
+  if (!el) return
+  stickToBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 140
+}
+
+function scrollToBottom(force = false) {
+  void nextTick(() => {
+    const el = threadRef.value
+    if (!el) return
+    if (force || stickToBottom) el.scrollTop = el.scrollHeight
+  })
+}
+
+// 消息列表长度 / 当前轮阶段 / 流式字数变化时，若用户停在底部则跟随滚动
+watch(
+  () => {
+    const last = turns.value[turns.value.length - 1]
+    return last
+      ? `${turns.value.length}|${last.phase}|${last.summary.length}|${last.streaming}`
+      : `${turns.value.length}`
+  },
+  () => scrollToBottom(),
 )
-const busy = computed(() => phase.value === 'loading' || streaming.value)
+
+function buildRequestHistory(): HistoryTurn[] {
+  return turns.value
+    .slice(0, -1)
+    .filter((t) => !!t.meta?.sql)
+    .slice(-2)
+    .map((t) => ({ question: t.question, sql: t.meta!.sql! }))
+}
 
 function askQuestion(raw: string) {
   const q = (raw ?? '').trim()
-  if (!q) return
+  if (!q || busy.value) return
 
-  // 上一问还在跑就直接打断（不触发它的任何回调）
-  controller?.abort()
+  const hist = buildRequestHistory()
+
+  turns.value.push({
+    id: ++seq,
+    question: q,
+    phase: 'loading',
+    meta: null,
+    summary: '',
+    streaming: true,
+    error: '',
+  })
+  // 通过数组取回响应式代理，后续回调里改它才会触发视图更新
+  const turn = turns.value[turns.value.length - 1]
+
   const ctrl = new AbortController()
   controller = ctrl
-
-  // 请求带的历史：截至上一问为止的最近 2 轮（buildHistory 里会翻转成时间正序）
-  const hist = history.value.slice()
-
-  activeQuestion.value = q
-  phase.value = 'loading'
-  meta.value = null
-  summary.value = ''
-  errorMsg.value = ''
-  streaming.value = true
+  stickToBottom = true
   pushHistory(q)
+  scrollToBottom(true)
 
   void askStream(
     q,
@@ -164,36 +195,38 @@ function askQuestion(raw: string) {
     {
       onMeta(m) {
         if (ctrl !== controller) return
-        meta.value = m
-        summary.value = ''
+        turn.meta = m
+        turn.summary = ''
         if (m.ok) {
           if (m.sql) updateHistorySql(q, m.sql)
-          phase.value = 'result'
+          turn.phase = 'result'
         }
       },
       onDelta(text) {
         if (ctrl !== controller) return
-        if (phase.value !== 'result') phase.value = 'result'
-        summary.value += text
+        if (turn.phase !== 'result') turn.phase = 'result'
+        turn.summary += text
       },
       onDone() {
         if (ctrl !== controller) return
-        streaming.value = false
-        if (phase.value !== 'error') phase.value = 'result'
-        if (meta.value?.sql) updateHistorySql(q, meta.value.sql)
+        turn.streaming = false
+        if (turn.phase !== 'error') turn.phase = 'result'
+        if (turn.meta?.sql) updateHistorySql(q, turn.meta.sql)
+        // 图表渲染后会撑高内容，再贴底一次
+        scrollToBottom()
         // 之前没拿到健康状态（后端未启动）：这次成功了，顺手刷新顶栏
         if (health.value === null) void loadHealth()
       },
       onError(msg) {
         if (ctrl !== controller) return
-        streaming.value = false
-        errorMsg.value = msg
-        phase.value = 'error'
+        turn.streaming = false
+        turn.error = msg
+        turn.phase = 'error'
       },
     },
     ctrl.signal,
   ).finally(() => {
-    if (ctrl === controller) streaming.value = false
+    if (ctrl === controller) turn.streaming = false
   })
 }
 
@@ -219,33 +252,36 @@ onMounted(() => {
       />
 
       <main class="main">
-        <div class="main-inner">
-          <!-- 空状态：提问后平滑收起（高度 + 透明度过渡） -->
-          <div
-            class="hero-slot"
-            :class="{ 'is-collapsed': view !== 'empty' }"
-            :aria-hidden="view !== 'empty'"
-            :inert="view !== 'empty'"
-          >
-            <div class="hero-clip">
-              <EmptyState :samples="heroSamples" @pick="askQuestion" />
-            </div>
-          </div>
+        <!-- 空状态：问第一句之前 -->
+        <div v-if="view === 'empty'" class="empty-wrap">
+          <EmptyState :samples="heroSamples" @pick="askQuestion" />
+        </div>
 
-          <AskBox :busy="busy" @submit="askQuestion" />
-
-          <Transition name="swap" mode="out-in">
-            <ResultPanel
-              v-if="view === 'conversation'"
-              :phase="panelPhase"
-              :meta="meta"
-              :summary="summary"
-              :streaming="streaming"
-              :error="errorMsg"
-              :question="activeQuestion"
+        <!-- 对话流：用户靠右，助手靠左 -->
+        <div
+          v-else
+          ref="threadRef"
+          class="thread thin-scroll"
+          role="log"
+          aria-label="对话记录"
+          @scroll.passive="onThreadScroll"
+        >
+          <div class="thread-inner">
+            <ChatTurn
+              v-for="(t, i) in turns"
+              :key="t.id"
+              :turn="t"
+              :latest="i === turns.length - 1"
               @ask="askQuestion"
             />
-          </Transition>
+          </div>
+        </div>
+
+        <!-- 底部输入区 -->
+        <div class="composer-dock">
+          <div class="composer-inner">
+            <AskBox :busy="busy" @submit="askQuestion" />
+          </div>
         </div>
       </main>
     </div>
@@ -256,57 +292,102 @@ onMounted(() => {
 .app {
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
 }
 
 .app-body {
   display: flex;
   flex: 1;
-  align-items: flex-start;
-  min-height: calc(100vh - 60px);
+  min-height: 0;
+  overflow: hidden;
 }
 
 .main {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-width: 0;
-}
-
-.main-inner {
-  max-width: 1040px;
-  margin: 0 auto;
-  padding: 32px 40px 84px;
-}
-
-/* 空状态收起：grid-template-rows 1fr → 0fr 让高度平滑塌陷 */
-.hero-slot {
-  display: grid;
-  grid-template-rows: 1fr;
-  opacity: 1;
-  transition:
-    grid-template-rows 0.2s ease,
-    opacity 0.16s ease;
-}
-
-.hero-slot.is-collapsed {
-  grid-template-rows: 0fr;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.hero-clip {
-  overflow: hidden;
   min-height: 0;
 }
 
+/* 空状态在对话区垂直居中 */
+.empty-wrap {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px 32px;
+}
+
+.empty-wrap > :deep(.empty) {
+  width: 100%;
+  padding: 0;
+}
+
+/* 对话流 */
+.thread {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.thread-inner {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 28px 32px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+
+/* 底部输入区 */
+.composer-dock {
+  position: relative;
+  flex: none;
+  padding: 16px 32px 14px;
+  background: var(--bg);
+}
+
+/* 顶部柔和渐隐，避免消息内容被输入区硬切 */
+.composer-dock::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -30px;
+  height: 30px;
+  background: linear-gradient(to bottom, rgba(246, 247, 249, 0), var(--bg));
+  pointer-events: none;
+}
+
+.composer-inner {
+  max-width: 920px;
+  margin: 0 auto;
+}
+
 @media (max-width: 1180px) {
-  .main-inner {
-    padding: 26px 28px 72px;
+  .thread-inner {
+    padding: 24px 26px 16px;
+  }
+  .composer-dock {
+    padding: 8px 26px 12px;
   }
 }
 
 @media (max-width: 900px) {
-  .main-inner {
-    padding: 20px 18px 64px;
+  .thread-inner {
+    padding: 18px 16px 12px;
+  }
+  .composer-dock {
+    padding: 6px 16px 10px;
+  }
+  .empty-wrap {
+    padding: 16px;
   }
 }
 </style>

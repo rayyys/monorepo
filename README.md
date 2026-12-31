@@ -8,7 +8,8 @@
 
 ## 路线
 
-见 [docs/roadmap.md](docs/roadmap.md)（P0–P7，八个阶段）。
+- 计划书：[docs/plan.md](docs/plan.md)（定位、数据模型、工具设计、P0–P7 详细步骤）
+- 路线摘要：[docs/roadmap.md](docs/roadmap.md)
 
 ## 本地启动
 

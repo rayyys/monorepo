@@ -9,6 +9,7 @@ __pycache__/
 .venv/
 *.egg-info/
 .pytest_cache/
+server/data/*.db
 
 # 环境变量（.env.example 需要入库）
 .env
